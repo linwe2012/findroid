@@ -22,4 +22,13 @@
     <string name="player_controls_skip_preview">Skip preview</string>
     <string name="player_controls_skip_commercial">Skip commercial</string>
     <string name="player_controls_skip_unknown">Skip</string>
+    <string name="player_controls_previous_episode">Previous episode</string>
+    <string name="player_loading_previous">Loading previous episode…</string>
+    <string name="player_loading_next">Loading next episode…</string>
+    <string name="player_retry_previous">Retry loading previous episode</string>
+    <string name="player_retry_next">Retry loading next episode</string>
+    <string name="player_first_episode">First available episode of this season</string>
+    <string name="player_last_episode">Last available episode of this season</string>
+    <string name="player_next_failed">Could not load the next episode</string>
+    <string name="player_autoplay_next">The next episode will play automatically</string>
 </resources>

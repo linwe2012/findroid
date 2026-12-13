@@ -23,4 +23,13 @@
     <string name="player_controls_skip_commercial">跳过广告</string>
     <string name="player_controls_skip_unknown">跳过</string>
     <string name="player_controls_skip_preview">跳过预告</string>
+    <string name="player_controls_previous_episode">上一集</string>
+    <string name="player_loading_previous">正在加载上一集…</string>
+    <string name="player_loading_next">正在加载下一集…</string>
+    <string name="player_retry_previous">重新加载上一集</string>
+    <string name="player_retry_next">重新加载下一集</string>
+    <string name="player_first_episode">已是本季可播放的第一集</string>
+    <string name="player_last_episode">已是本季可播放的最后一集</string>
+    <string name="player_next_failed">下一集加载失败</string>
+    <string name="player_autoplay_next">本集结束后自动播放下一集</string>
 </resources>

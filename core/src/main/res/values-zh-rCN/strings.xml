@@ -108,4 +108,8 @@
     <string name="download_paused">已暂停</string>
     <string name="download_downloading">正在下载…</string>
     <string name="download_failed">下载失败</string>
+    <string name="episodes">选集</string>
+    <string name="browse_episodes">浏览剧集</string>
+    <string name="episode_switch_failed">此集暂时无法播放</string>
+    <string name="now_playing">正在播放</string>
 </resources>

@@ -40,12 +40,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.databinding.ActivityPlayerBinding
+import dev.jdtech.jellyfin.player.local.R as PlayerR
+import dev.jdtech.jellyfin.player.local.domain.EpisodeAvailability
+import dev.jdtech.jellyfin.player.local.domain.EpisodeDirection
 import dev.jdtech.jellyfin.player.local.presentation.PlayerEvents
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import dev.jdtech.jellyfin.presentation.player.PlayerEpisodePanel
@@ -113,9 +117,6 @@ class PlayerActivity : BasePlayerActivity() {
         configurePlayerControlsLayout()
         binding.playerView.controllerShowTimeoutMs =
             appPreferences.getValue(appPreferences.playerControlsTimeout).toIntOrNull() ?: 5000
-        if (itemKind == org.jellyfin.sdk.model.api.BaseItemKind.MOVIE.serialName) {
-            binding.playerView.findViewById<TextView>(R.id.btn_episodes).isVisible = false
-        }
         val episodesComposeView = ComposeView(this)
         binding.root.addView(episodesComposeView, FrameLayout.LayoutParams(-1, -1))
         episodesComposeView.setContent {
@@ -125,10 +126,13 @@ class PlayerActivity : BasePlayerActivity() {
                     episodesPanelVisible &&
                         !viewModel.isInPictureInPictureMode &&
                         !isControlsLocked &&
+                        state.nextEpisode != EpisodeAvailability.NOT_EPISODIC &&
                         state.currentItemId != null
                 ) {
                     PlayerEpisodePanel(
                         currentEpisodeId = state.currentItemId,
+                        next = state.nextEpisode,
+                        onRetryNext = { viewModel.retryEpisode(EpisodeDirection.NEXT) },
                         onDismiss = { episodesPanelVisible = false },
                         onSelect = { episode ->
                             viewModel.playEpisode(episode.id) { succeeded ->
@@ -138,7 +142,7 @@ class PlayerActivity : BasePlayerActivity() {
                                             this@PlayerActivity,
                                             getString(
                                                 dev.jdtech.jellyfin.core.R.string
-                                                    .episode_switch_failed
+                                                    .episode_switch_failed,
                                             ),
                                             Toast.LENGTH_LONG,
                                         )
@@ -202,6 +206,7 @@ class PlayerActivity : BasePlayerActivity() {
                     viewModel.uiState.collect { uiState ->
                         Timber.d("$uiState")
                         uiState.apply {
+                            renderEpisodeControls(uiState)
                             // Title
                             videoNameTextView.text = currentItemTitle
 
@@ -390,6 +395,74 @@ class PlayerActivity : BasePlayerActivity() {
         hideSystemUI()
     }
 
+    private fun renderEpisodeControls(state: PlayerViewModel.UiState) {
+        val episodic = state.nextEpisode != EpisodeAvailability.NOT_EPISODIC
+        binding.playerView.findViewById<TextView>(R.id.btn_episodes).isVisible = episodic
+        renderEpisodeButton(
+            R.id.btn_previous_episode,
+            EpisodeDirection.PREVIOUS,
+            state.previousEpisode,
+        )
+        renderEpisodeButton(R.id.btn_next_episode, EpisodeDirection.NEXT, state.nextEpisode)
+        if (state.waitingForNext && !isControlsLocked && !isInPictureInPictureMode) {
+            binding.playerView.showController()
+        }
+    }
+
+    // Media3's generic "previous" can restart the current item. Use explicit episode
+    // actions here, with a retry affordance that isn't disabled by an empty Media3 queue.
+    private fun renderEpisodeButton(
+        id: Int,
+        direction: EpisodeDirection,
+        status: EpisodeAvailability,
+    ) {
+        val button = binding.playerView.findViewById<ImageButton>(id)
+        if (button.tag == status) return
+        button.tag = status
+        button.isVisible = status != EpisodeAvailability.NOT_EPISODIC
+        if (!button.isVisible) return
+        val next = direction == EpisodeDirection.NEXT
+        val label =
+            when (status) {
+                EpisodeAvailability.LOADING ->
+                    if (next) PlayerR.string.player_loading_next
+                    else PlayerR.string.player_loading_previous
+                EpisodeAvailability.RETRY ->
+                    if (next) PlayerR.string.player_retry_next
+                    else PlayerR.string.player_retry_previous
+                EpisodeAvailability.BOUNDARY ->
+                    if (next) PlayerR.string.player_last_episode
+                    else PlayerR.string.player_first_episode
+                else ->
+                    if (next) PlayerR.string.player_controls_next_episode
+                    else PlayerR.string.player_controls_previous_episode
+            }
+        button.contentDescription = getString(label)
+        button.tooltipText = button.contentDescription
+        button.setImageResource(
+            when (status) {
+                EpisodeAvailability.RETRY -> CoreR.drawable.ic_rotate_ccw
+                EpisodeAvailability.LOADING -> R.drawable.ic_episode_pending
+                else -> if (next) CoreR.drawable.ic_skip_forward else CoreR.drawable.ic_skip_back
+            },
+        )
+        button.isEnabled =
+            status == EpisodeAvailability.AVAILABLE || status == EpisodeAvailability.RETRY
+        button.alpha = if (status == EpisodeAvailability.BOUNDARY) 0.38f else 1f
+        button.setOnClickListener {
+            val player = viewModel.player
+            if (status == EpisodeAvailability.RETRY) {
+                viewModel.retryEpisode(direction)
+            } else if (next && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+                player.seekToNextMediaItem()
+            } else if (
+                !next && player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            ) {
+                player.seekToPreviousMediaItem()
+            }
+        }
+    }
+
     private fun configurePlayerControlsLayout() {
         val controls = binding.playerView.findViewById<View>(R.id.player_controls)
         val opacity = appPreferences.getValue(appPreferences.playerControlsOpacity)
@@ -411,10 +484,10 @@ class PlayerActivity : BasePlayerActivity() {
                 R.id.btn_speed,
                 R.id.btn_audio_track,
                 R.id.btn_subtitle,
-                R.id.exo_prev,
+                R.id.btn_previous_episode,
                 R.id.exo_rew,
                 R.id.exo_ffwd,
-                R.id.exo_next,
+                R.id.btn_next_episode,
                 R.id.exo_play_pause,
             )
 
@@ -523,7 +596,7 @@ class PlayerActivity : BasePlayerActivity() {
                         button.imageMatrix = matrix
                         button.removeOnLayoutChangeListener(this)
                     }
-                }
+                },
             )
             val buttonParams = button.layoutParams as LinearLayout.LayoutParams
             val targetGapDp =
@@ -546,6 +619,7 @@ class PlayerActivity : BasePlayerActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        episodesPanelVisible = false
 
         val itemId = UUID.fromString(intent.extras!!.getString("itemId"))
         val itemKind = intent.extras!!.getString("itemKind")
