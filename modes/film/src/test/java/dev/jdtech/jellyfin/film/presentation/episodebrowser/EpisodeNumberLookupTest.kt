@@ -68,8 +68,8 @@ class EpisodeNumberLookupTest {
         assertNull(chooseContinueTarget(listOf(Candidate(id = "played", played = true))))
         assertNull(
             chooseContinueTarget(
-                listOf(Candidate(id = "unplayable", canPlay = false, missing = true))
-            )
+                listOf(Candidate(id = "unplayable", canPlay = false, missing = true)),
+            ),
         )
     }
 

@@ -138,7 +138,7 @@ fun EpisodeBrowser(
             val detailsToggleDescription =
                 stringResource(
                     if (showEpisodeDetails) CoreR.string.hide_episode_details
-                    else CoreR.string.show_episode_details
+                    else CoreR.string.show_episode_details,
                 )
             IconButton(
                 onClick = { showEpisodeDetails = !showEpisodeDetails },
@@ -198,7 +198,7 @@ fun EpisodeBrowser(
                                     CoreR.string.resume
                                 } else {
                                     CoreR.string.next_up
-                                }
+                                },
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -224,7 +224,7 @@ fun EpisodeBrowser(
                     singleLine = true,
                     textStyle =
                         MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions =

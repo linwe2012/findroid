@@ -100,7 +100,7 @@ fun SettingsPlaybackSpeedCard(
                             preference.copy(
                                 speeds = speeds,
                                 defaultSpeed = PlaybackSpeeds.format(defaultNumber!!),
-                            )
+                            ),
                         )
                         showDialog = false
                     },

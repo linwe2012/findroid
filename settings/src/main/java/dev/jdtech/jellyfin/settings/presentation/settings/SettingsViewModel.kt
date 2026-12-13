@@ -539,15 +539,15 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                         appPreferences.playerDefaultPlaybackSpeed,
                                                     speeds =
                                                         appPreferences.getValue(
-                                                            appPreferences.playerPlaybackSpeeds
+                                                            appPreferences.playerPlaybackSpeeds,
                                                         ),
                                                     defaultSpeed =
                                                         appPreferences.getValue(
                                                             appPreferences
-                                                                .playerDefaultPlaybackSpeed
+                                                                .playerDefaultPlaybackSpeed,
                                                         ),
-                                                )
-                                            )
+                                                ),
+                                            ),
                                     ),
                                     PreferenceGroup(
                                         nameStringResource = R.string.seeking,
@@ -1020,11 +1020,11 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                             },
                                                     speeds =
                                                         appPreferences.getValue(
-                                                            preference.speedsPreference
+                                                            preference.speedsPreference,
                                                         ),
                                                     defaultSpeed =
                                                         appPreferences.getValue(
-                                                            preference.defaultSpeedPreference
+                                                            preference.defaultSpeedPreference,
                                                         ),
                                                 )
                                             }

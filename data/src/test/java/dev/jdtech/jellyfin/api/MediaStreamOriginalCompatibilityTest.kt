@@ -37,7 +37,7 @@ class MediaStreamOriginalCompatibilityTest {
 
         assertThrows(SerializationException::class.java) {
             json.decodeFromString<MediaStream>(
-                """{"Type":"Video","Index":0,"IsInterlaced":false,"IsDefault":false,"IsForced":false,"IsHearingImpaired":false,"IsExternal":false,"IsTextSubtitleStream":false,"SupportsExternalStream":false}"""
+                """{"Type":"Video","Index":0,"IsInterlaced":false,"IsDefault":false,"IsForced":false,"IsHearingImpaired":false,"IsExternal":false,"IsTextSubtitleStream":false,"SupportsExternalStream":false}""",
             )
         }
 
@@ -53,7 +53,7 @@ class MediaStreamOriginalCompatibilityTest {
                     .jsonArray[0]
                     .jsonObject["MediaStreams"]!!
                     .jsonArray[0]
-                    .toString()
+                    .toString(),
             )
         assertFalse(mediaStream.isOriginal)
     }
@@ -67,15 +67,15 @@ class MediaStreamOriginalCompatibilityTest {
 
         assertTrue(
             MediaStreamOriginalCompatibilityInterceptor.normalizeMediaStreamOriginal(explicitTrue)
-                .contains("\"IsOriginal\":true")
+                .contains("\"IsOriginal\":true"),
         )
         assertTrue(
             MediaStreamOriginalCompatibilityInterceptor.normalizeMediaStreamOriginal(explicitFalse)
-                .contains("\"IsOriginal\":false")
+                .contains("\"IsOriginal\":false"),
         )
         assertTrue(
             MediaStreamOriginalCompatibilityInterceptor.normalizeMediaStreamOriginal(explicitNull)
-                .contains("\"IsOriginal\":null")
+                .contains("\"IsOriginal\":null"),
         )
         assertEquals(
             unrelated,
@@ -95,16 +95,16 @@ class MediaStreamOriginalCompatibilityTest {
             MockResponse.Builder()
                 .addHeader("Content-Type", "application/json")
                 .body(fixture)
-                .build()
+                .build(),
         )
         server.enqueue(
             MockResponse.Builder()
                 .addHeader("Content-Type", "application/json")
                 .body(fixture)
-                .build()
+                .build(),
         )
         server.enqueue(
-            MockResponse.Builder().addHeader("Content-Type", "text/plain").body(fixture).build()
+            MockResponse.Builder().addHeader("Content-Type", "text/plain").body(fixture).build(),
         )
         server.start()
         try {
@@ -164,7 +164,7 @@ class MediaStreamOriginalCompatibilityTest {
             MockResponse.Builder()
                 .addHeader("Content-Type", "application/json")
                 .body(fixture)
-                .build()
+                .build(),
         )
         server.start()
         try {

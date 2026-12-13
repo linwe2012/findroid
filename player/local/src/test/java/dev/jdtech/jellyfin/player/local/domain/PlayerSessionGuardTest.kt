@@ -23,21 +23,21 @@ class PlayerSessionGuardTest {
                 previousSession,
                 mediaId = "previous-episode",
                 currentMediaId = "new-episode",
-            )
+            ),
         )
         assertTrue(
             guard.isCurrentTransition(
                 activeSession,
                 mediaId = "new-episode",
                 currentMediaId = "new-episode",
-            )
+            ),
         )
         assertFalse(
             guard.isCurrentTransition(
                 activeSession,
                 mediaId = "previous-episode",
                 currentMediaId = "new-episode",
-            )
+            ),
         )
     }
 
@@ -110,7 +110,7 @@ class PlayerSessionGuardTest {
                 callbackReasonIsEndOfItem = true,
                 currentPlayWhenReady = false,
                 currentPlaybackStateIsReady = true,
-            )
+            ),
         )
         assertFalse(
             isAuthoritativeEndOfItemPause(
@@ -118,19 +118,19 @@ class PlayerSessionGuardTest {
                 callbackReasonIsEndOfItem = true,
                 currentPlayWhenReady = true,
                 currentPlaybackStateIsReady = true,
-            )
+            ),
         )
         assertFalse(
             isAuthoritativePlaybackEnded(
                 reportedStateIsEnded = true,
                 currentStateIsEnded = false,
-            )
+            ),
         )
         assertTrue(
             isAuthoritativePlaybackEnded(
                 reportedStateIsEnded = true,
                 currentStateIsEnded = true,
-            )
+            ),
         )
     }
 }

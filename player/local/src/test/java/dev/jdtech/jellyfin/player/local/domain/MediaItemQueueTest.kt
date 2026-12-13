@@ -50,7 +50,7 @@ class MediaItemQueueTest {
                     next = "next",
                     keyOf = { it },
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertTrue(
             queue
@@ -60,7 +60,7 @@ class MediaItemQueueTest {
                     next = "newer",
                     keyOf = { it },
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertEquals(listOf("previous", "current", "next"), queue)
     }
@@ -72,28 +72,28 @@ class MediaItemQueueTest {
                 mediaItemCount = 1,
                 currentMediaItemIndex = 0,
                 isPlayingAd = false,
-            )
+            ),
         )
         assertTrue(
             canSeekToNextMediaItem(
                 mediaItemCount = 2,
                 currentMediaItemIndex = 0,
                 isPlayingAd = false,
-            )
+            ),
         )
         assertFalse(
             canSeekToNextMediaItem(
                 mediaItemCount = 2,
                 currentMediaItemIndex = 1,
                 isPlayingAd = false,
-            )
+            ),
         )
         assertFalse(
             canSeekToNextMediaItem(
                 mediaItemCount = 2,
                 currentMediaItemIndex = 0,
                 isPlayingAd = true,
-            )
+            ),
         )
     }
 }

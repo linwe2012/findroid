@@ -217,7 +217,7 @@ private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> U
                                 if (episodeIndex >= 0) {
                                     scope.launch {
                                         lazyListState.animateScrollToItem(
-                                            episodeIndex + if (rangeBands.isEmpty()) 1 else 2
+                                            episodeIndex + if (rangeBands.isEmpty()) 1 else 2,
                                         )
                                     }
                                 }
