@@ -24,6 +24,8 @@ import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
 import dev.jdtech.jellyfin.player.core.domain.models.Trickplay
 import dev.jdtech.jellyfin.player.local.R
+import dev.jdtech.jellyfin.player.local.domain.EpisodeAvailability
+import dev.jdtech.jellyfin.player.local.domain.EpisodeDirection
 import dev.jdtech.jellyfin.player.local.domain.PlaybackEndDecision
 import dev.jdtech.jellyfin.player.local.domain.PlaybackEndTracker
 import dev.jdtech.jellyfin.player.local.domain.PlayerSessionGuard
@@ -54,6 +56,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.model.api.BaseItemKind
 import timber.log.Timber
 
@@ -93,6 +96,9 @@ constructor(
         val currentTrickplay: Trickplay?,
         val currentChapters: List<PlayerChapter>,
         val fileLoaded: Boolean,
+        val previousEpisode: EpisodeAvailability = EpisodeAvailability.NOT_EPISODIC,
+        val nextEpisode: EpisodeAvailability = EpisodeAvailability.NOT_EPISODIC,
+        val waitingForNext: Boolean = false,
     )
 
     private var items: MutableList<PlayerItem> = mutableListOf()
@@ -116,6 +122,7 @@ constructor(
     private var playerListenerRegistered = false
     private var episodeSelectionPending = false
     private var pendingEpisodeSelectionId: String? = null
+    private var endDuringSelection = false
 
     // Segments preferences
     var segmentsSkipButton: Boolean = false
@@ -222,6 +229,7 @@ constructor(
         episodeSelectionJob?.cancel()
         terminalEndJob?.cancel()
         playbackEndTracker.reset()
+        endDuringSelection = false
         episodeSelectionPending = false
         pendingEpisodeSelectionId = null
 
@@ -240,6 +248,9 @@ constructor(
             it.copy(
                 currentItemTitle = "",
                 currentItemId = null,
+                previousEpisode = EpisodeAvailability.NOT_EPISODIC,
+                nextEpisode = EpisodeAvailability.NOT_EPISODIC,
+                waitingForNext = false,
                 currentSegment = null,
                 currentTrickplay = null,
                 currentChapters = emptyList(),
@@ -281,25 +292,26 @@ constructor(
 
             // Commit the first successor before MPV can report EOF for a short first episode.
             // Failure to load that successor is non-fatal; the current item still starts.
-            val nextItem =
-                try {
-                    playlistManager.getNextPlayerItem()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.e(e)
-                    null
-                }
-            if (!playerSessionGuard.isCurrent(session)) return@launch
-            if (nextItem != null) items.add(nextItem)
-
-            val mediaItems = mutableListOf<MediaItem>()
+            val mediaItems = mutableListOf(startItem.toMediaItem())
             try {
-                for (item in items) {
-                    mediaItems.add(item.toMediaItem())
+                // Leave an uncertain season boundary to the background transition preload.
+                val index = preparedPlaylist.episodes.indexOfFirst { it.id == startItem.itemId }
+                val nextItem =
+                    if (index >= 0 && index < preparedPlaylist.episodes.lastIndex) {
+                        withTimeoutOrNull(3_000L) {
+                            playlistManager.getNeighbor(startItem.itemId, EpisodeDirection.NEXT)
+                        }
+                    } else null
+                if (!playerSessionGuard.isCurrent(session)) return@launch
+                if (nextItem != null) {
+                    mediaItems.add(nextItem.toMediaItem())
+                    items.add(nextItem)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Timber.e(e)
+                // The normal transition preload will try again after playback starts.
+                Timber.w(e, "Initial successor unavailable")
             }
 
             val startPosition =
@@ -438,11 +450,6 @@ constructor(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
-        savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
-        transitionJob?.cancel()
-        neighborPreloadJob?.cancel()
-        previousPreloadJob?.cancel()
-        val generation = ++transitionGeneration
         val transitionedId = mediaItem?.mediaId ?: return
         val session = activePlayerSession
         if (
@@ -454,6 +461,16 @@ constructor(
         )
             return
         val item = items.firstOrNull { it.itemId.toString() == transitionedId } ?: return
+        // A late callback must not cancel the active item's in-flight successor.
+        savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
+        transitionJob?.cancel()
+        neighborPreloadJob?.cancel()
+        previousPreloadJob?.cancel()
+        endDuringSelection = false
+        val generation = ++transitionGeneration
+        val initialAvailability =
+            if (playlistManager.isEpisodic) EpisodeAvailability.LOADING
+            else EpisodeAvailability.NOT_EPISODIC
         val itemTitle =
             if (item.parentIndexNumber != null && item.indexNumber != null) {
                 if (item.indexNumberEnd == null) {
@@ -468,6 +485,9 @@ constructor(
             it.copy(
                 currentItemTitle = itemTitle,
                 currentItemId = item.itemId,
+                previousEpisode = initialAvailability,
+                nextEpisode = initialAvailability,
+                waitingForNext = false,
                 currentSegment = null,
                 currentTrickplay = null,
                 currentChapters = item.chapters,
@@ -479,60 +499,14 @@ constructor(
             episodeSelectionPending = false
             pendingEpisodeSelectionId = null
         }
-        playlistManager.setCurrentMediaItemIndex(item.itemId)
-
-        neighborPreloadJob = viewModelScope.launch {
-            try {
-                val nextItem = playlistManager.getNextPlayerItem()
+        if (playlistManager.isEpisodic) {
+            neighborPreloadJob = viewModelScope.launch {
+                preloadNeighbor(item.itemId, EpisodeDirection.NEXT, session, generation)
                 if (!isCurrentTransition(session, transitionedId, generation)) return@launch
-
-                val currentQueueIndex = items.indexOfFirst {
-                    it.itemId.toString() == transitionedId
-                }
-                items
-                    .insertNeighborsAroundCurrent(
-                        currentIndex = currentQueueIndex,
-                        previous = null,
-                        next = nextItem,
-                        keyOf = PlayerItem::itemId,
-                    )
-                    .forEach { insertion ->
-                        player.addMediaItem(insertion.index, insertion.item.toMediaItem())
-                    }
-
-                Timber.tag("PlayerItems").d(items.map { it.indexNumber }.toString())
-
+                // A slow previous episode must neither hold up EOF nor change insertion order.
                 previousPreloadJob = viewModelScope.launch {
-                    try {
-                        val previousItem = playlistManager.getPreviousPlayerItem()
-                        if (!isCurrentTransition(session, transitionedId, generation)) return@launch
-
-                        val currentIndexAfterNext = items.indexOfFirst {
-                            it.itemId.toString() == transitionedId
-                        }
-                        items
-                            .insertNeighborsAroundCurrent(
-                                currentIndex = currentIndexAfterNext,
-                                previous = previousItem,
-                                next = null,
-                                keyOf = PlayerItem::itemId,
-                            )
-                            .forEach { insertion ->
-                                player.addMediaItem(
-                                    insertion.index,
-                                    insertion.item.toMediaItem(),
-                                )
-                            }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Timber.e(e)
-                    }
+                    preloadNeighbor(item.itemId, EpisodeDirection.PREVIOUS, session, generation)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e)
             }
         }
 
@@ -567,7 +541,79 @@ constructor(
         }
     }
 
+    private suspend fun preloadNeighbor(
+        currentId: UUID,
+        direction: EpisodeDirection,
+        session: Int,
+        generation: Int,
+    ) {
+        val next = direction == EpisodeDirection.NEXT
+        fun isCurrent() = isCurrentTransition(session, currentId.toString(), generation)
+        fun publish(state: EpisodeAvailability) {
+            if (!isCurrent()) return
+            _uiState.update {
+                if (next) it.copy(nextEpisode = state) else it.copy(previousEpisode = state)
+            }
+        }
+        if (!isCurrent()) return
+        publish(EpisodeAvailability.LOADING)
+        val result =
+            try {
+                withTimeoutOrNull(8_000L) {
+                    val neighbor =
+                        playlistManager.getNeighbor(currentId, direction)
+                            ?: return@withTimeoutOrNull EpisodeAvailability.BOUNDARY
+                    if (!isCurrent()) return@withTimeoutOrNull null
+                    items.insertNeighborsAroundCurrent(
+                        currentIndex = items.indexOfFirst { it.itemId == currentId },
+                        previous = if (next) null else neighbor,
+                        next = if (next) neighbor else null,
+                        keyOf = PlayerItem::itemId,
+                    ) { insertion ->
+                        player.addMediaItem(insertion.index, insertion.item.toMediaItem())
+                    }
+                    val queued =
+                        if (next) player.hasNextMediaItem() else player.hasPreviousMediaItem()
+                    if (queued) EpisodeAvailability.AVAILABLE else EpisodeAvailability.RETRY
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Could not prepare %s episode", direction)
+                null
+            }
+        publish(result ?: EpisodeAvailability.RETRY)
+    }
+
+    fun retryEpisode(direction: EpisodeDirection) {
+        val state = uiState.value
+        val id = state.currentItemId ?: return
+        val session = activePlayerSession
+        val generation = transitionGeneration
+        val next = direction == EpisodeDirection.NEXT
+        val status = if (next) state.nextEpisode else state.previousEpisode
+        if (episodeSelectionPending || status != EpisodeAvailability.RETRY) return
+        val job = viewModelScope.launch {
+            preloadNeighbor(id, direction, session, generation)
+            if (
+                next &&
+                    isCurrentTransition(session, id.toString(), generation) &&
+                    !episodeSelectionPending &&
+                    uiState.value.waitingForNext &&
+                    player.hasNextMediaItem()
+            ) {
+                player.seekToNextMediaItem()
+                player.play()
+            }
+        }
+        if (next) neighborPreloadJob = job else previousPreloadJob = job
+    }
+
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady && uiState.value.waitingForNext) {
+            _uiState.update { it.copy(waitingForNext = false) }
+            playbackEndTracker.forget(activePlayerSession, transitionGeneration)
+        }
         if (
             isAuthoritativeEndOfItemPause(
                 callbackPlayWhenReady = playWhenReady,
@@ -614,7 +660,10 @@ constructor(
     }
 
     private fun handleMediaItemEnd() {
-        if (episodeSelectionPending) return
+        if (episodeSelectionPending) {
+            endDuringSelection = true
+            return
+        }
         val mediaId = player.currentMediaItem?.mediaId ?: return
         val session = activePlayerSession
         if (
@@ -633,7 +682,17 @@ constructor(
         val pendingNeighborPreload = neighborPreloadJob
         terminalEndJob = viewModelScope.launch {
             val decision =
-                awaitNeighborPreloadAndDecide(pendingNeighborPreload) {
+                awaitNeighborPreloadAndDecide(
+                    pendingNeighborPreload,
+                    retry = {
+                        preloadNeighbor(
+                            UUID.fromString(mediaId),
+                            EpisodeDirection.NEXT,
+                            session,
+                            occurrence,
+                        )
+                    },
+                ) {
                     decidePlaybackEnd(
                         isCurrentSession = playerSessionGuard.isCurrent(session),
                         isCurrentItem =
@@ -641,6 +700,7 @@ constructor(
                                 transitionGeneration == occurrence &&
                                 player.currentMediaItem?.mediaId == mediaId,
                         hasNextItem = player.hasNextMediaItem(),
+                        next = uiState.value.nextEpisode,
                     )
                 }
             when (decision) {
@@ -649,6 +709,11 @@ constructor(
                     player.play()
                 }
                 PlaybackEndDecision.FINISH -> eventsChannel.trySend(PlayerEvents.NavigateBack)
+                PlaybackEndDecision.RETRY -> {
+                    // Keep the player and Episodes browser accessible instead of treating
+                    // a network/queue failure as the end of the season.
+                    _uiState.update { it.copy(waitingForNext = true) }
+                }
                 PlaybackEndDecision.IGNORE -> return@launch
             }
             reportPlaybackStop(mediaId, position, duration)
@@ -713,16 +778,22 @@ constructor(
         playbackSpeed = speed
     }
 
+    private fun keepCurrentEpisode() {
+        episodeSelectionPending = false
+        pendingEpisodeSelectionId = null
+        if (endDuringSelection) {
+            endDuringSelection = false
+            playbackEndTracker.forget(activePlayerSession, transitionGeneration)
+            handleMediaItemEnd()
+        }
+    }
+
     fun playEpisode(itemId: UUID, onComplete: (Boolean) -> Unit = {}) {
         if (player.currentMediaItem?.mediaId == itemId.toString()) {
             // A pending different selection must not win after the user chooses the current item.
             episodeSelectionGeneration++
             episodeSelectionJob?.cancel()
-            episodeSelectionPending = false
-            pendingEpisodeSelectionId = null
-            terminalEndJob?.cancel()
-            transitionGeneration++
-            if (player.playbackState == ExoPlayer.STATE_ENDED) handleMediaItemEnd()
+            keepCurrentEpisode()
             onComplete(true)
             return
         }
@@ -730,15 +801,15 @@ constructor(
         episodeSelectionJob?.cancel()
         episodeSelectionPending = true
         pendingEpisodeSelectionId = itemId.toString()
-        transitionGeneration++
-        terminalEndJob?.cancel()
-        neighborPreloadJob?.cancel()
-        previousPreloadJob?.cancel()
-        transitionJob?.cancel()
+        // Leave the old queue and its preload alive until a replacement really is ready.
+        if (terminalEndJob?.isActive == true) {
+            endDuringSelection = true
+            terminalEndJob?.cancel()
+        }
         episodeSelectionJob = viewModelScope.launch {
             val prepared =
                 try {
-                    playlistManager.prepareEpisode(itemId)
+                    playlistManager.prepareInitialPlaylist(itemId, BaseItemKind.EPISODE)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -747,9 +818,7 @@ constructor(
                 }
             if (generation != episodeSelectionGeneration) return@launch
             if (prepared == null) {
-                episodeSelectionPending = false
-                pendingEpisodeSelectionId = null
-                if (player.playbackState == ExoPlayer.STATE_ENDED) handleMediaItemEnd()
+                keepCurrentEpisode()
                 onComplete(false)
                 return@launch
             }
@@ -758,24 +827,30 @@ constructor(
                     prepared.playerItem.toMediaItem()
                 } catch (e: Exception) {
                     Timber.e(e)
-                    episodeSelectionPending = false
-                    pendingEpisodeSelectionId = null
-                    if (player.playbackState == ExoPlayer.STATE_ENDED) handleMediaItemEnd()
+                    keepCurrentEpisode()
                     onComplete(false)
                     return@launch
                 }
             if (generation != episodeSelectionGeneration) return@launch
             transitionGeneration++
+            neighborPreloadJob?.cancel()
+            previousPreloadJob?.cancel()
+            transitionJob?.cancel()
             val previousId = player.currentMediaItem?.mediaId
             if (previousId != null) {
                 reportPlaybackStop(previousId, player.currentPosition, player.duration)
             }
             if (generation != episodeSelectionGeneration) return@launch
-            val resumePlayback = player.playWhenReady
+            val resumePlayback =
+                player.playWhenReady || endDuringSelection || uiState.value.waitingForNext
+            endDuringSelection = false
             val next = prepared.playerItem
-            playlistManager.commitEpisode(prepared)
+            playlistManager.commitInitialPlaylist(prepared)
             _uiState.update {
                 it.copy(
+                    previousEpisode = EpisodeAvailability.LOADING,
+                    nextEpisode = EpisodeAvailability.LOADING,
+                    waitingForNext = false,
                     currentSegment = null,
                     currentTrickplay = null,
                     currentChapters = emptyList(),

@@ -36,6 +36,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.common.util.Util
 import dev.jdtech.jellyfin.player.local.BuildConfig
 import dev.jdtech.jellyfin.player.local.domain.canSeekToNextMediaItem
+import dev.jdtech.jellyfin.player.local.domain.replaceQueueWith
 import dev.jdtech.mpv.MPVLib
 import dev.jdtech.mpv.MPVLib.MpvEvent
 import dev.jdtech.mpv.MPVLib.MpvFormat
@@ -372,7 +373,7 @@ private constructor(
     private val videoListeners = CopyOnWriteArraySet<Player.Listener>()
 
     // Internal state.
-    private var internalMediaItems = mutableListOf<MediaItem>()
+    private val internalMediaItems = mutableListOf<MediaItem>()
     private var lastAvailableCommands: Commands? = null
 
     @Player.State private var playbackState: Int = STATE_IDLE
@@ -482,23 +483,21 @@ private constructor(
                     notifyAvailableCommandsChangedIfNeeded()
                 }
                 "playlist-current-pos" -> {
-                    if (value < 0) {
-                        return@post
-                    }
+                    if (value < 0 || value >= internalMediaItems.size) return@post
                     currentMediaItemIndex = value.toInt()
                     notifyAvailableCommandsChangedIfNeeded()
-                    val newMediaItem = currentMediaItem
-                    if (oldMediaItem?.mediaId != newMediaItem?.mediaId) {
-                        oldMediaItem = newMediaItem
-                        listeners.sendEvent(EVENT_MEDIA_ITEM_TRANSITION) { listener ->
-                            listener.onMediaItemTransition(
-                                newMediaItem,
-                                MEDIA_ITEM_TRANSITION_REASON_AUTO,
-                            )
-                        }
-                    }
+                    notifyCurrentItemChanged()
                 }
             }
+        }
+    }
+
+    private fun notifyCurrentItemChanged() {
+        val item = currentMediaItem ?: return
+        if (oldMediaItem?.mediaId == item.mediaId) return
+        oldMediaItem = item
+        listeners.sendEvent(EVENT_MEDIA_ITEM_TRANSITION) { listener ->
+            listener.onMediaItemTransition(item, MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -528,6 +527,8 @@ private constructor(
                     }
                 }
                 MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    // A replacement can keep position zero; mpv may coalesce the position event.
+                    notifyCurrentItemChanged()
                     isSeekable = mpv.getPropertyBoolean("seekable") == true
                     currentDurationMs =
                         (mpv.getPropertyDouble("duration")?.times(C.MILLIS_PER_SECOND))?.toLong()
@@ -773,7 +774,7 @@ private constructor(
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
         mpv.command(arrayOf("playlist-clear"))
         mpv.command(arrayOf("playlist-remove", "current"))
-        internalMediaItems = mediaItems
+        internalMediaItems.replaceQueueWith(mediaItems)
         currentMediaItemIndex = 0
         oldMediaItem = null
         notifyAvailableCommandsChangedIfNeeded()
@@ -799,7 +800,7 @@ private constructor(
     ) {
         mpv.command(arrayOf("playlist-clear"))
         mpv.command(arrayOf("playlist-remove", "current"))
-        internalMediaItems = mediaItems
+        internalMediaItems.replaceQueueWith(mediaItems)
         currentMediaItemIndex = startWindowIndex.coerceAtLeast(0)
         oldMediaItem = null
         initialIndex = startWindowIndex
@@ -823,13 +824,13 @@ private constructor(
             currentMediaItemIndex = oldCurrentIndex + mediaItems.size
         }
         notifyAvailableCommandsChangedIfNeeded()
-        mediaItems.forEach { mediaItem ->
+        mediaItems.forEachIndexed { offset, mediaItem ->
             mpv.command(
                 arrayOf(
                     "loadfile",
                     "${mediaItem.localConfiguration?.uri}",
                     "insert-at",
-                    insertionIndex.toString(),
+                    (insertionIndex + offset).toString(),
                 ),
             )
         }

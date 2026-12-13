@@ -17,6 +17,7 @@ internal class PlayerSessionGuard {
 internal enum class PlaybackEndDecision {
     ADVANCE,
     FINISH,
+    RETRY,
     IGNORE,
 }
 
@@ -24,18 +25,26 @@ internal fun decidePlaybackEnd(
     isCurrentSession: Boolean,
     isCurrentItem: Boolean,
     hasNextItem: Boolean,
+    next: EpisodeAvailability = EpisodeAvailability.NOT_EPISODIC,
 ): PlaybackEndDecision =
     when {
         !isCurrentSession || !isCurrentItem -> PlaybackEndDecision.IGNORE
         hasNextItem -> PlaybackEndDecision.ADVANCE
-        else -> PlaybackEndDecision.FINISH
+        next == EpisodeAvailability.NOT_EPISODIC || next == EpisodeAvailability.BOUNDARY ->
+            PlaybackEndDecision.FINISH
+        else -> PlaybackEndDecision.RETRY
     }
 
 internal suspend fun awaitNeighborPreloadAndDecide(
     preloadJob: Job?,
+    retry: suspend () -> Unit = {},
     decide: () -> PlaybackEndDecision,
 ): PlaybackEndDecision {
     preloadJob?.join()
+    val first = decide()
+    if (first != PlaybackEndDecision.RETRY) return first
+    // Only one automatic retry at EOF. Recheck the session and actual queue after suspension.
+    retry()
     return decide()
 }
 
@@ -60,6 +69,10 @@ internal class PlaybackEndTracker {
 
     fun markHandled(session: Int, occurrence: Int): Boolean =
         handledOccurrences.add(session to occurrence)
+
+    fun forget(session: Int, occurrence: Int) {
+        handledOccurrences.remove(session to occurrence)
+    }
 
     fun reset() = handledOccurrences.clear()
 }

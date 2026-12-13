@@ -5,7 +5,6 @@ import androidx.media3.common.MimeTypes
 import dev.jdtech.jellyfin.models.FindroidChapter
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
-import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.FindroidSources
 import dev.jdtech.jellyfin.player.core.domain.models.ExternalSubtitle
@@ -24,31 +23,38 @@ import timber.log.Timber
 class PlaylistManager @Inject internal constructor(private val repository: JellyfinRepository) {
     data class PreparedPlaylist(
         val startItem: FindroidItem,
-        val episodes: List<FindroidItem>,
+        val episodes: List<FindroidEpisode>,
         val playerItem: PlayerItem,
-        val index: Int,
-    )
-
-    data class PreparedEpisode(
-        val episode: FindroidEpisode,
-        val episodes: List<FindroidItem>,
-        val playerItem: PlayerItem,
-        val index: Int,
     )
 
     private var startItem: FindroidItem? = null
-    private var items: List<FindroidItem> = emptyList()
-    private val playerItems: MutableList<PlayerItem> = mutableListOf()
+    private var items: List<FindroidEpisode> = emptyList()
+    private var checkedSeasonEnd = false
+    // A resolved source is not proof that Media3 accepted it into the queue. Return cache
+    // hits as well: a superseded transition or rejected insertion must be able to retry.
+    private val playerItems = mutableMapOf<UUID, PlayerItem>()
     private val playlistGeneration = PlaylistGenerationGuard()
-    var currentItemIndex: Int = 0
+
+    val isEpisodic: Boolean
+        get() = startItem is FindroidEpisode
 
     fun reset() {
         playlistGeneration.advance()
         startItem = null
         items = emptyList()
+        checkedSeasonEnd = false
         playerItems.clear()
-        currentItemIndex = 0
     }
+
+    private suspend fun playableEpisodes(
+        seriesId: UUID,
+        seasonId: UUID,
+        fields: List<ItemFields> = listOf(ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
+    ): List<FindroidEpisode> =
+        repository
+            .getEpisodes(seriesId = seriesId, seasonId = seasonId, fields = fields)
+            .filter { !it.missing && it.canPlay }
+            .distinctBy { it.id }
 
     suspend fun prepareInitialPlaylist(
         itemId: UUID,
@@ -56,204 +62,89 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         mediaSourceIndex: Int? = null,
         startFromBeginning: Boolean = false,
     ): PreparedPlaylist? {
-        Timber.d("Retrieving initial player item")
-
-        val (initialItem, episodeItems) =
+        val (initialItem, episodes) =
             when (itemKind) {
-                BaseItemKind.MOVIE -> {
-                    val movie = repository.getMovie(itemId)
-
-                    movie to listOf(movie)
-                }
+                BaseItemKind.MOVIE -> repository.getMovie(itemId) to emptyList<FindroidEpisode>()
                 BaseItemKind.SERIES -> {
-                    val nextUpEpisode = repository.getNextUp(itemId).firstOrNull()
-
-                    val season =
-                        if (nextUpEpisode != null) {
-                            repository.getSeason(nextUpEpisode.seasonId)
-                        } else {
-                            val seasons = repository.getSeasons(itemId)
-                            if (seasons.isEmpty()) {
-                                return null
-                            }
-                            seasons.first()
-                        }
-
-                    val episodes =
-                        repository
-                            .getEpisodes(
-                                seriesId = itemId,
-                                seasonId = season.id,
-                                fields = listOf(ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
-                            )
-                            .filter { !it.missing }
-
-                    if (episodes.isEmpty()) {
-                        return null
-                    }
-
-                    val episode = nextUpEpisode ?: episodes.first()
-
-                    episode to episodes
+                    val nextUp =
+                        repository.getNextUp(itemId).firstOrNull { !it.missing && it.canPlay }
+                    val seasonId =
+                        nextUp?.seasonId
+                            ?: repository.getSeasons(itemId).firstOrNull()?.id
+                            ?: return null
+                    val list = playableEpisodes(itemId, seasonId)
+                    val episode = nextUp ?: list.firstOrNull() ?: return null
+                    episode to list
                 }
                 BaseItemKind.SEASON -> {
                     val season = repository.getSeason(itemId)
-                    val episodes =
-                        repository
-                            .getEpisodes(
-                                seriesId = season.seriesId,
-                                seasonId = season.id,
-                                fields = listOf(ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
-                            )
-                            .filter { !it.missing }
-
-                    if (episodes.isEmpty()) {
-                        return null
-                    }
-
-                    val episode = episodes.first()
-
-                    episode to episodes
+                    val list = playableEpisodes(season.seriesId, season.id)
+                    (list.firstOrNull() ?: return null) to list
                 }
                 BaseItemKind.EPISODE -> {
                     val episode = repository.getEpisode(itemId)
-
-                    val episodes =
-                        repository
-                            .getEpisodes(
-                                seriesId = episode.seriesId,
-                                seasonId = episode.seasonId,
-                                fields = listOf(ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
-                            )
-                            .filter { !it.missing }
-
-                    episode to episodes
+                    if (episode.missing || !episode.canPlay) return null
+                    val list =
+                        try {
+                            playableEpisodes(episode.seriesId, episode.seasonId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Direct playback is still possible. Resolve the season again on
+                            // preload.
+                            Timber.w(e, "Could not load episode order")
+                            emptyList()
+                        }
+                    episode to list
                 }
-                else -> null
-            } ?: return null
-
-        val index = episodeItems.indexOfFirst { it.id == initialItem.id }
-
-        val playbackPosition =
-            if (!startFromBeginning) initialItem.playbackPositionTicks.div(10000) else 0
-        val playerItem = initialItem.toPlayerItem(mediaSourceIndex, playbackPosition)
-        return PreparedPlaylist(initialItem, episodeItems, playerItem, index)
+                else -> return null
+            }
+        val position = if (startFromBeginning) 0L else initialItem.playbackPositionTicks / 10000
+        return PreparedPlaylist(
+            initialItem,
+            episodes,
+            initialItem.toPlayerItem(mediaSourceIndex, position),
+        )
     }
 
     fun commitInitialPlaylist(prepared: PreparedPlaylist) {
         playlistGeneration.advance()
         startItem = prepared.startItem
         items = prepared.episodes
-        currentItemIndex = prepared.index
+        checkedSeasonEnd = false
         playerItems.clear()
-        playerItems.add(prepared.playerItem)
+        playerItems[prepared.playerItem.itemId] = prepared.playerItem
     }
 
-    suspend fun prepareEpisode(itemId: UUID): PreparedEpisode? {
-        val episode = repository.getEpisode(itemId)
-        if (episode.missing || !episode.canPlay) return null
-        val episodeList =
-            repository
-                .getEpisodes(
-                    seriesId = episode.seriesId,
-                    seasonId = episode.seasonId,
-                    fields = listOf(ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
-                )
-                .filter { !it.missing && it.canPlay }
-        val selectedEpisode = episodeList.firstOrNull { it.id == itemId } ?: episode
-        val selectedItem =
-            selectedEpisode.toPlayerItem(null, selectedEpisode.playbackPositionTicks / 10000)
-        val selectedIndex = episodeList.indexOfFirst { it.id == itemId }.coerceAtLeast(0)
-        return PreparedEpisode(selectedEpisode, episodeList, selectedItem, selectedIndex)
-    }
-
-    fun commitEpisode(prepared: PreparedEpisode) {
-        playlistGeneration.advance()
-        startItem = prepared.episode
-        items = prepared.episodes
-        currentItemIndex = prepared.index
-        playerItems.clear()
-        playerItems.add(prepared.playerItem)
-    }
-
-    suspend fun getPreviousPlayerItem(): PlayerItem? {
-        Timber.d("Retrieving previous player item")
-
+    /** Null means a real episode boundary, never a failed source request or a missing anchor. */
+    suspend fun getNeighbor(currentId: UUID, direction: EpisodeDirection): PlayerItem? {
+        val start = startItem as? FindroidEpisode ?: return null
         val generation = playlistGeneration.current()
-        val itemIndex = currentItemIndex - 1
-        val playerItem =
-            when (startItem) {
-                is FindroidMovie -> null
-                is FindroidEpisode -> {
-                    if (currentItemIndex == 0) {
-                        null
-                    } else {
-                        val item = items[itemIndex]
-                        if (playerItems.firstOrNull { it.itemId == item.id } == null) {
-                            try {
-                                item.toPlayerItem(null, 0L)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Timber.e("Failed to retrieve previous player item: $e")
-                                null
-                            }
-                        } else {
-                            null
-                        }
-                    }
-                }
-                else -> null
-            }
-
-        if (playerItem != null) {
-            if (!playlistGeneration.isCurrent(generation)) return null
-            playerItems.add(playerItem)
+        var currentIndex = items.indexOfFirst { it.id == currentId }
+        val unconfirmedEnd =
+            direction == EpisodeDirection.NEXT &&
+                currentIndex == items.lastIndex &&
+                !checkedSeasonEnd
+        if (currentIndex < 0 || unconfirmedEnd) {
+            // A partial season must neither jump to index zero nor look like the real finale.
+            // Check the lightweight Episodes listing once, requiring the exact playing ID.
+            val refreshed =
+                playableEpisodes(start.seriesId, start.seasonId, listOf(ItemFields.OVERVIEW))
+            if (!playlistGeneration.isCurrent(generation)) throw CancellationException()
+            currentIndex = refreshed.indexOfFirst { it.id == currentId }
+            check(currentIndex >= 0) { "Playing episode absent from season" }
+            val detailed = items.associateBy { it.id }
+            items = refreshed.map { detailed[it.id] ?: it }
+            checkedSeasonEnd = true
         }
-
-        return playerItem
-    }
-
-    suspend fun getNextPlayerItem(): PlayerItem? {
-        Timber.d("Retrieving next player item")
-
-        val generation = playlistGeneration.current()
-        val itemIndex = currentItemIndex + 1
-        val playerItem =
-            when (startItem) {
-                is FindroidMovie -> null
-                is FindroidEpisode -> {
-                    if (currentItemIndex == items.lastIndex) {
-                        null
-                    } else {
-                        val item = items[itemIndex]
-                        if (playerItems.firstOrNull { it.itemId == item.id } == null) {
-                            try {
-                                item.toPlayerItem(null, 0L)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Timber.e("Failed to retrieve next player item: $e")
-                                null
-                            }
-                        } else {
-                            null
-                        }
-                    }
-                }
-                else -> null
-            }
-
-        if (playerItem != null) {
-            if (!playlistGeneration.isCurrent(generation)) return null
-            playerItems.add(playerItem)
+        val neighbor = items.getOrNull(currentIndex + direction.offset) ?: return null
+        playerItems[neighbor.id]?.let {
+            return it
         }
-
-        return playerItem
-    }
-
-    fun setCurrentMediaItemIndex(itemId: UUID) {
-        currentItemIndex = items.indexOfFirst { it.id == itemId }
+        val result = neighbor.toPlayerItem(null, 0L)
+        if (!playlistGeneration.isCurrent(generation)) throw CancellationException()
+        playerItems[neighbor.id] = result
+        return result
     }
 
     private suspend fun FindroidItem.toPlayerItem(
@@ -265,7 +156,11 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         val mediaSources = repository.getMediaSources(id, true)
         val mediaSource =
             if (mediaSourceIndex == null) {
-                mediaSources.firstOrNull { it.type == FindroidSourceType.LOCAL } ?: mediaSources[0]
+                mediaSources.firstOrNull {
+                    it.type == FindroidSourceType.LOCAL && it.path.isNotBlank()
+                }
+                    ?: mediaSources.firstOrNull { it.path.isNotBlank() }
+                    ?: error("No playable media source")
             } else {
                 mediaSources[mediaSourceIndex]
             }
