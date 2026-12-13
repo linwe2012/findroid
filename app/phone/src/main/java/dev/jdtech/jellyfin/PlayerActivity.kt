@@ -512,16 +512,6 @@ class PlayerActivity : BasePlayerActivity() {
                 resources.getDimensionPixelSize(R.dimen.player_controls_compact_bottom_margin)
             transportControls.layoutParams = layoutParams
 
-            val compactButtonGap =
-                resources.getDimensionPixelSize(R.dimen.player_controls_compact_button_gap)
-            for (index in 0 until transportControls.childCount) {
-                val button = transportControls.getChildAt(index) as? ImageButton ?: continue
-                val buttonParams = button.layoutParams as LinearLayout.LayoutParams
-                if (buttonParams.marginStart > 0) buttonParams.marginStart = compactButtonGap
-                if (buttonParams.marginEnd > 0) buttonParams.marginEnd = compactButtonGap
-                button.layoutParams = buttonParams
-            }
-
             binding.playerView.findViewById<ImageButton>(R.id.exo_play_pause).apply {
                 if (!showButtonBackplates) {
                     setBackgroundResource(CoreR.drawable.transparent_circle_background)
@@ -545,74 +535,80 @@ class PlayerActivity : BasePlayerActivity() {
         }
 
         val requestedSize = appPreferences.getValue(appPreferences.playerControlsSize)
-        val narrowPortrait = resources.configuration.screenWidthDp <= 380
-        val sizePaddingDp =
-            when {
-                resources.configuration.screenWidthDp <= 336 && requestedSize == "large" -> 16
-                requestedSize == "small" -> 12
-                requestedSize == "large" -> 20
-                else -> 16
-            }
-        val padding = (sizePaddingDp * resources.displayMetrics.density).toInt()
         val minTarget = resources.getDimensionPixelSize(R.dimen.player_controls_min_touch_target)
+        val compactGap = resources.getDimensionPixelSize(R.dimen.player_controls_compact_button_gap)
+        val density = resources.displayMetrics.density
+        val targetGapDp =
+            when (requestedSize) {
+                "small" -> 12
+                "large" -> 36
+                else -> 32
+            }
         val iconScale =
             when (requestedSize) {
                 "small" -> 0.8f
                 "large" -> 1.25f
                 else -> 1f
             }
-        val transportControls =
-            binding.playerView.findViewById<LinearLayout>(R.id.transport_controls)
-        for (index in 0 until transportControls.childCount) {
-            val button = transportControls.getChildAt(index) as? ImageButton ?: continue
-            button.setPadding(padding, padding, padding, padding)
+        val transport = binding.playerView.findViewById<LinearLayout>(R.id.transport_controls)
+        val buttons = (0 until transport.childCount).map { transport.getChildAt(it) as ImageButton }
+        for (button in buttons) {
             button.minimumWidth = minTarget
             button.minimumHeight = minTarget
             button.scaleType = ImageView.ScaleType.MATRIX
-            button.addOnLayoutChangeListener(
-                object : View.OnLayoutChangeListener {
-                    override fun onLayoutChange(
-                        view: View,
-                        left: Int,
-                        top: Int,
-                        right: Int,
-                        bottom: Int,
-                        oldLeft: Int,
-                        oldTop: Int,
-                        oldRight: Int,
-                        oldBottom: Int,
-                    ) {
-                        val icon = button.drawable ?: return
-                        val contentWidth = button.width - button.paddingLeft - button.paddingRight
-                        val contentHeight = button.height - button.paddingTop - button.paddingBottom
-                        val matrix =
-                            Matrix().apply {
-                                setScale(iconScale, iconScale)
-                                postTranslate(
-                                    (contentWidth - icon.intrinsicWidth * iconScale) / 2f,
-                                    (contentHeight - icon.intrinsicHeight * iconScale) / 2f,
-                                )
-                            }
-                        button.imageMatrix = matrix
-                        button.removeOnLayoutChangeListener(this)
+            button.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val icon = button.drawable ?: return@addOnLayoutChangeListener
+                val contentWidth = button.width - button.paddingLeft - button.paddingRight
+                val contentHeight = button.height - button.paddingTop - button.paddingBottom
+                button.imageMatrix =
+                    Matrix().apply {
+                        setScale(iconScale, iconScale)
+                        postTranslate(
+                            (contentWidth - icon.intrinsicWidth * iconScale) / 2f,
+                            (contentHeight - icon.intrinsicHeight * iconScale) / 2f,
+                        )
                     }
-                },
-            )
-            val buttonParams = button.layoutParams as LinearLayout.LayoutParams
-            val targetGapDp =
-                when {
-                    requestedSize == "small" -> 12
-                    requestedSize == "large" -> 36
-                    else -> 32
+            }
+        }
+
+        // Insets and split-screen resizing change the usable width without recreating the
+        // activity. Shrink gaps before the touch targets, keeping both ends symmetrical.
+        var lastWidth = 0
+        fun fitTransport(width: Int) {
+            if (width <= 0 || width == lastWidth) return
+            lastWidth = width
+            val targetSizeDp =
+                when (requestedSize) {
+                    "small" -> 48
+                    "large" -> 64
+                    else -> 56
                 }
-            val buttonWidthDp = maxOf(48, 24 + sizePaddingDp * 2)
-            val availableGapDp =
-                ((resources.configuration.screenWidthDp - buttonWidthDp * 5) / 4).coerceAtLeast(4)
-            val gapDp = if (compact || narrowPortrait) 4 else minOf(targetGapDp, availableGapDp)
-            val gap = (gapDp * resources.displayMetrics.density).toInt()
-            if (buttonParams.marginStart > 0) buttonParams.marginStart = gap
-            if (buttonParams.marginEnd > 0) buttonParams.marginEnd = gap
-            button.layoutParams = buttonParams
+            val gapCount = buttons.size - 1
+            val size =
+                minOf(
+                        (targetSizeDp * density).toInt(),
+                        (width - gapCount * compactGap) / buttons.size,
+                    )
+                    .coerceAtLeast(minTarget)
+            val targetGap =
+                if (compact || width <= 380 * density) compactGap
+                else (targetGapDp * density).toInt()
+            val gap = ((width - buttons.size * size) / gapCount).coerceIn(0, targetGap)
+            buttons.forEachIndexed { index, button ->
+                val iconWidth = button.drawable?.intrinsicWidth ?: minTarget / 2
+                val padding = ((size - iconWidth) / 2).coerceAtLeast(0)
+                button.setPadding(padding, padding, padding, padding)
+                val params = button.layoutParams as LinearLayout.LayoutParams
+                params.width = size
+                params.height = size
+                params.marginStart = if (index > buttons.size / 2) gap else 0
+                params.marginEnd = if (index < buttons.size / 2) gap else 0
+                button.layoutParams = params
+            }
+        }
+        fitTransport((resources.configuration.screenWidthDp * density).toInt())
+        controls.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            fitTransport(view.width - view.paddingLeft - view.paddingRight)
         }
     }
 
