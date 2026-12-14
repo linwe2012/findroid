@@ -26,7 +26,6 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
@@ -153,7 +152,7 @@ class PlayerActivity : BasePlayerActivity() {
                 }
             }
         }
-        binding.playerView.findViewById<TextView>(R.id.btn_episodes).setOnClickListener {
+        binding.playerView.findViewById<ImageButton>(R.id.btn_episodes).setOnClickListener {
             if (!isControlsLocked && !viewModel.isInPictureInPictureMode)
                 episodesPanelVisible = true
         }
@@ -336,9 +335,7 @@ class PlayerActivity : BasePlayerActivity() {
             pipButton.isEnabled = false
             pipButton.imageAlpha = 75
         } else {
-            val pipSpace = binding.playerView.findViewById<Space>(R.id.space_pip)
             pipButton.isVisible = false
-            pipSpace.isVisible = false
         }
 
         audioButton.setOnClickListener {
@@ -397,7 +394,7 @@ class PlayerActivity : BasePlayerActivity() {
 
     private fun renderEpisodeControls(state: PlayerViewModel.UiState) {
         val episodic = state.nextEpisode != EpisodeAvailability.NOT_EPISODIC
-        binding.playerView.findViewById<TextView>(R.id.btn_episodes).isVisible = episodic
+        binding.playerView.findViewById<ImageButton>(R.id.btn_episodes).isVisible = episodic
         renderEpisodeButton(
             R.id.btn_previous_episode,
             EpisodeDirection.PREVIOUS,
@@ -479,6 +476,7 @@ class PlayerActivity : BasePlayerActivity() {
         val contrastButtonIds =
             intArrayOf(
                 R.id.back_button,
+                R.id.btn_episodes,
                 R.id.btn_lockview,
                 R.id.btn_pip,
                 R.id.btn_speed,
@@ -528,12 +526,6 @@ class PlayerActivity : BasePlayerActivity() {
                 }
             }
         }
-        if (showButtonBackplates) {
-            binding.playerView
-                .findViewById<TextView>(R.id.btn_episodes)
-                ?.setBackgroundResource(R.drawable.player_controls_text_backplate)
-        }
-
         val requestedSize = appPreferences.getValue(appPreferences.playerControlsSize)
         val minTarget = resources.getDimensionPixelSize(R.dimen.player_controls_min_touch_target)
         val compactGap = resources.getDimensionPixelSize(R.dimen.player_controls_compact_button_gap)
