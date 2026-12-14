@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,9 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.core.graphics.toColorInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jdtech.jellyfin.PlayerActivity
+import dev.jdtech.jellyfin.R
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyShow
 import dev.jdtech.jellyfin.film.presentation.episodebrowser.EpisodeBrowserViewModel
@@ -169,10 +171,10 @@ private fun ShowScreenLayout(
                 )
                 Column(modifier = Modifier.padding(start = paddingStart, end = paddingEnd)) {
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
-                        verticalAlignment = Alignment.Bottom,
+                        itemVerticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
                             text = getShowDateString(show),
@@ -230,17 +232,6 @@ private fun ShowScreenLayout(
                         canPlay = state.seasons.isNotEmpty(),
                     )
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
-                    OutlinedButton(
-                        onClick = {
-                            onBrowseEpisodes()
-                            episodesDialogOpen = true
-                        },
-                        enabled = episodeBrowserViewModel != null && state.seasons.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(CoreR.string.browse_episodes))
-                    }
-                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     OverviewText(text = show.overview, maxCollapsedLines = 3)
                     Spacer(Modifier.height(MaterialTheme.spacings.medium))
                     InfoText(
@@ -283,12 +274,35 @@ private fun ShowScreenLayout(
                 }
 
                 if (state.seasons.isNotEmpty()) {
-                    Column(modifier = Modifier.padding(start = paddingStart, end = paddingEnd)) {
+                    FlowRow(
+                        modifier =
+                            Modifier.fillMaxWidth().padding(start = paddingStart, end = paddingEnd),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = stringResource(CoreR.string.seasons),
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        Spacer(Modifier.height(MaterialTheme.spacings.small))
+                        if (episodeBrowserViewModel != null) {
+                            TextButton(
+                                onClick = {
+                                    onBrowseEpisodes()
+                                    episodesDialogOpen = true
+                                },
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_episode_list),
+                                    contentDescription = null,
+                                )
+                                Spacer(Modifier.width(MaterialTheme.spacings.small))
+                                Text(
+                                    stringResource(CoreR.string.browse_episodes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                     LazyRow(
                         contentPadding = PaddingValues(start = paddingStart, end = paddingEnd),

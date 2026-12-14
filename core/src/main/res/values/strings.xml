@@ -122,4 +122,6 @@
     <string name="episode_switch_failed">Could not start this episode</string>
     <string name="season">Season</string>
     <string name="browse_episodes">Browse episodes</string>
+    <string name="go_to_season">Go to season</string>
+    <string name="episode_not_in_season">This episode isn’t listed in this season.</string>
 </resources>

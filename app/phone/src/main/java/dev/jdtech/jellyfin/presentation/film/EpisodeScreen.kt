@@ -37,6 +37,7 @@ import androidx.core.graphics.toColorInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jdtech.jellyfin.PlayerActivity
+import dev.jdtech.jellyfin.R
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.downloader.DownloaderAction
 import dev.jdtech.jellyfin.core.presentation.downloader.DownloaderEvent
@@ -287,15 +288,13 @@ private fun EpisodeScreenLayout(
                             contentColor = Color.White,
                         ),
                 ) {
-                    episode.seasonName?.let { seasonName -> Text(seasonName) }
-                        ?: run {
-                            Text(
-                                stringResource(
-                                    CoreR.string.season_number,
-                                    episode.parentIndexNumber,
-                                ),
-                            )
-                        }
+                    Icon(painterResource(R.drawable.ic_episode_list), contentDescription = null)
+                    Spacer(Modifier.width(MaterialTheme.spacings.small))
+                    Text(
+                        text = stringResource(CoreR.string.go_to_season),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

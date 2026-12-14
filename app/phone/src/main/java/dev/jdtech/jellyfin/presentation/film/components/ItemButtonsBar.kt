@@ -9,12 +9,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -26,9 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
+import dev.jdtech.jellyfin.R
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.downloader.DownloaderState
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyEpisode
@@ -52,6 +61,7 @@ fun ItemButtonsBar(
     modifier: Modifier = Modifier,
     downloaderState: DownloaderState? = null,
     canPlay: Boolean = true,
+    onJumpToRecentClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val windowSizeClass = currentWindowAdaptiveInfo().windowSizeClass
@@ -74,7 +84,8 @@ fun ItemButtonsBar(
     var selectedStorageIndex by remember { mutableIntStateOf(0) }
     var storageLocations = remember { context.getExternalFilesDirs(null) }
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+    val minimumTarget = if (onJumpToRecentClick == null) 0.dp else 48.dp
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides minimumTarget) {
         Column(
             modifier = modifier,
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
@@ -132,7 +143,11 @@ fun ItemButtonsBar(
                 FilledTonalIconButton(onClick = onMarkAsPlayedClick) {
                     Icon(
                         painter = painterResource(CoreR.drawable.ic_check),
-                        contentDescription = null,
+                        contentDescription =
+                            stringResource(
+                                if (item.played) CoreR.string.unmark_as_played
+                                else CoreR.string.mark_as_played,
+                            ),
                         tint = if (item.played) Color.Red else LocalContentColor.current,
                     )
                 }
@@ -141,18 +156,20 @@ fun ItemButtonsBar(
                         true -> {
                             Icon(
                                 painter = painterResource(CoreR.drawable.ic_heart_filled),
-                                contentDescription = null,
+                                contentDescription =
+                                    stringResource(CoreR.string.remove_from_favorites),
                                 tint = Color.Red,
                             )
                         }
                         false -> {
                             Icon(
                                 painter = painterResource(CoreR.drawable.ic_heart),
-                                contentDescription = null,
+                                contentDescription = stringResource(CoreR.string.add_to_favorites),
                             )
                         }
                     }
                 }
+                onJumpToRecentClick?.let { RecentEpisodeButton(it) }
                 if (downloaderState != null && !downloaderState.isDownloading) {
                     if (item.isDownloaded()) {
                         FilledTonalIconButton(onClick = { deleteDownloadDialogOpen = true }) {
@@ -234,6 +251,22 @@ fun ItemButtonsBar(
                 },
                 onDismiss = { deleteDownloadDialogOpen = false },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecentEpisodeButton(onClick: () -> Unit) {
+    val label = stringResource(CoreR.string.jump_to_recently_watched)
+    TooltipBox(
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        FilledTonalIconButton(onClick = onClick) {
+            Icon(painter = painterResource(R.drawable.ic_watch_history), contentDescription = label)
         }
     }
 }

@@ -1,6 +1,8 @@
 package dev.jdtech.jellyfin.presentation.film
 
 import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -29,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +39,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,15 +81,19 @@ fun SeasonScreen(
     navigateHome: () -> Unit,
     navigateToItem: (item: FindroidItem) -> Unit,
     navigateToSeries: (seriesId: UUID) -> Unit,
+    targetEpisodeId: UUID? = null,
+    onTargetConsumed: () -> Unit = {},
     viewModel: SeasonViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) { viewModel.loadSeason(seasonId = seasonId) }
+    LaunchedEffect(seasonId) { viewModel.loadSeason(seasonId = seasonId) }
 
     SeasonScreenLayout(
         state = state,
+        targetEpisodeId = targetEpisodeId?.takeIf { state.season?.id == seasonId },
+        onTargetConsumed = onTargetConsumed,
         onAction = { action ->
             when (action) {
                 is SeasonAction.Play -> {
@@ -103,7 +114,13 @@ fun SeasonScreen(
 }
 
 @Composable
-private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> Unit) {
+private fun SeasonScreenLayout(
+    state: SeasonState,
+    targetEpisodeId: UUID? = null,
+    onTargetConsumed: () -> Unit = {},
+    onAction: (SeasonAction) -> Unit,
+) {
+    val context = LocalContext.current
     val safePadding = rememberSafePadding()
 
     val paddingStart = safePadding.start + MaterialTheme.spacings.default
@@ -119,26 +136,66 @@ private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> U
             }
         }
     val rangeBands = remember(episodeRanges) { episodeNumberBands(episodeRanges) }
-    var preferredBand by remember { mutableStateOf<Int?>(null) }
-    val selectedBand by remember {
-        derivedStateOf {
-            val episodeItemsStart = if (rangeBands.isEmpty()) 1 else 2
-            val visibleEpisode =
-                lazyListState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index >= episodeItemsStart }
-                    ?.index
-                    ?.minus(episodeItemsStart)
-            visibleEpisode
-                ?.let { episodeRanges.getOrNull(it) }
-                ?.let { visibleEpisodeBand(it, rangeBands, preferredBand) }
+    var preferredBand by rememberSaveable { mutableStateOf<Int?>(null) }
+    var highlightedId by rememberSaveable { mutableStateOf<UUID?>(null) }
+    val episodeItemsStart = if (rangeBands.isEmpty()) 1 else 2
+    val density = LocalDensity.current
+    // The overlaid toolbar has 48dp actions. Reserve the range chips only for long seasons.
+    val toolbarHeight = safePadding.top + 56.dp
+    val toolbarBottom = with(density) { toolbarHeight.roundToPx() }
+    val pastHeader by remember { derivedStateOf { lazyListState.firstVisibleItemIndex > 0 } }
+    val episodeTop =
+        toolbarBottom +
+            with(density) {
+                (if (rangeBands.isEmpty()) 8.dp else 64.dp).roundToPx()
+            }
+    val selectedBand by
+        remember(episodeRanges, rangeBands, episodeTop) {
+            derivedStateOf {
+                val visibleEpisode =
+                    lazyListState.layoutInfo.visibleItemsInfo
+                        .firstOrNull {
+                            it.index >= episodeItemsStart && it.offset + it.size > episodeTop
+                        }
+                        ?.index
+                        ?.minus(episodeItemsStart)
+                visibleEpisode
+                    ?.let { episodeRanges.getOrNull(it) }
+                    ?.let { visibleEpisodeBand(it, rangeBands, preferredBand) }
+            }
+        }
+    val recentlyWatchedEpisode =
+        remember(state.episodes) {
+            state.episodes
+                .filter { it.lastPlayedDate != null }
+                .maxByOrNull { it.lastPlayedDate ?: LocalDateTime.MIN }
+                ?: state.episodes.firstOrNull { !it.played && it.playbackPositionTicks > 0 }
+                ?: state.episodes.lastOrNull { it.played }
+        }
+
+    suspend fun revealEpisode(id: UUID, animate: Boolean) {
+        // Specials and combined episodes do not have a unique, contiguous episode number.
+        val index = state.episodes.indexOfFirst { it.id == id }
+        if (index < 0) {
+            highlightedId = null
+            Toast.makeText(context, CoreR.string.episode_not_in_season, Toast.LENGTH_SHORT).show()
+            return
+        }
+        preferredBand = null
+        if (animate) {
+            lazyListState.animateScrollToItem(index + episodeItemsStart, -episodeTop)
+        } else {
+            lazyListState.scrollToItem(index + episodeItemsStart, -episodeTop)
+        }
+        highlightedId = id
+    }
+
+    LaunchedEffect(targetEpisodeId, state.season?.id, state.episodes) {
+        if (targetEpisodeId != null && state.season != null) {
+            revealEpisode(targetEpisodeId, animate = false)
+            onTargetConsumed()
         }
     }
-    val recentlyWatchedEpisode =
-        state.episodes
-            .filter { it.lastPlayedDate != null }
-            .maxByOrNull { it.lastPlayedDate ?: LocalDateTime.MIN }
-            ?: state.episodes.firstOrNull { !it.played && it.playbackPositionTicks > 0 }
-            ?: state.episodes.lastOrNull { it.played }
 
     Box(modifier = Modifier.fillMaxSize()) {
         state.season?.let { season ->
@@ -146,7 +203,7 @@ private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> U
                 modifier = Modifier.fillMaxWidth(),
                 state = lazyListState,
                 contentPadding = PaddingValues(bottom = paddingBottom),
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.default),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
             ) {
                 item {
                     ItemHeader(
@@ -208,40 +265,36 @@ private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> U
                         modifier =
                             Modifier.padding(start = paddingStart, end = paddingEnd).fillMaxWidth(),
                         canPlay = state.episodes.isNotEmpty(),
-                    )
-                    recentlyWatchedEpisode?.let { episode ->
-                        TextButton(
-                            onClick = {
-                                val episodeIndex =
-                                    state.episodes.indexOfFirst { it.id == episode.id }
-                                if (episodeIndex >= 0) {
-                                    scope.launch {
-                                        lazyListState.animateScrollToItem(
-                                            episodeIndex + if (rangeBands.isEmpty()) 1 else 2,
-                                        )
-                                    }
-                                }
+                        onJumpToRecentClick =
+                            recentlyWatchedEpisode?.let { episode ->
+                                { scope.launch { revealEpisode(episode.id, animate = true) } }
                             },
-                            modifier = Modifier.padding(start = paddingStart, end = paddingEnd),
-                        ) {
-                            Text(
-                                text = stringResource(CoreR.string.jump_to_recently_watched),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    )
                 }
                 if (rangeBands.isNotEmpty()) {
-                    stickyHeader {
-                        Surface(color = MaterialTheme.colorScheme.surface) {
+                    stickyHeader(key = "episode-bands") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier =
+                                Modifier.offset {
+                                    val y =
+                                        lazyListState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == "episode-bands" }
+                                            ?.offset ?: toolbarBottom
+                                    IntOffset(0, (toolbarBottom - y).coerceAtLeast(0))
+                                },
+                        ) {
                             EpisodeRangeChips(
                                 bands = rangeBands,
                                 selectedBand = selectedBand,
                                 onSelect = { band ->
                                     preferredBand = (band.start - 1) / 100
+                                    highlightedId = null
                                     scope.launch {
-                                        lazyListState.animateScrollToItem(band.episodeIndex + 2)
+                                        lazyListState.animateScrollToItem(
+                                            band.episodeIndex + episodeItemsStart,
+                                            -episodeTop,
+                                        )
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -250,15 +303,39 @@ private fun SeasonScreenLayout(state: SeasonState, onAction: (SeasonAction) -> U
                     }
                 }
                 items(items = state.episodes, key = { episode -> episode.id }) { episode ->
+                    val highlight =
+                        if (episode.id == highlightedId) {
+                            Modifier.border(
+                                    2.dp,
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.shapes.medium,
+                                )
+                                .semantics { selected = true }
+                        } else Modifier
                     EpisodeCard(
                         episode = episode,
                         onClick = { onAction(SeasonAction.NavigateToItem(episode)) },
-                        modifier = Modifier.padding(start = paddingStart, end = paddingEnd),
+                        modifier =
+                            Modifier.padding(start = paddingStart - 4.dp, end = paddingEnd - 4.dp)
+                                .then(highlight)
+                                .padding(4.dp),
                     )
                 }
             }
-        } ?: run { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
+        }
+            ?: if (state.error != null) {
+                Text(
+                    stringResource(CoreR.string.error_loading_data),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
 
+        // Keep the preceding row from showing through, or receiving taps behind the toolbar.
+        if (pastHeader) {
+            Surface(modifier = Modifier.fillMaxWidth().height(toolbarHeight)) {}
+        }
         ItemTopBar(
             hasBackButton = true,
             hasHomeButton = true,

@@ -42,7 +42,12 @@ data class CollectionRoute(val collectionId: String, val collectionName: String)
 
 @Serializable data class EpisodeRoute(val episodeId: String) : NavKey
 
-@Serializable data class SeasonRoute(val seasonId: String) : NavKey
+@Serializable
+data class SeasonRoute(val seasonId: String, val targetEpisodeId: String? = null) : NavKey {
+    // A jump is a one-off request, not a different season screen or ViewModel.
+    val contentKey: String
+        get() = "season:$seasonId"
+}
 
 @Serializable data class PersonRoute(val personId: String) : NavKey
 

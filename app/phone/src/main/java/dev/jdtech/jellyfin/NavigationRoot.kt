@@ -522,9 +522,11 @@ private fun EntryProviderScope<NavKey>.mainEntries(
                 },
         )
     }
-    entry<SeasonRoute> { key ->
+    entry<SeasonRoute>(clazzContentKey = SeasonRoute::contentKey) { key ->
         SeasonScreen(
             seasonId = UUID.fromString(key.seasonId),
+            targetEpisodeId = key.targetEpisodeId?.let(UUID::fromString),
+            onTargetConsumed = { navigator.consumeSeasonJump(key) },
             navigateBack = dropUnlessResumed { navigator.goBack() },
             navigateHome = dropUnlessResumed { navigator.navigateHome() },
             navigateToItem =
@@ -551,7 +553,7 @@ private fun EntryProviderScope<NavKey>.mainEntries(
                 },
             navigateToSeason =
                 resumedAction { seasonId ->
-                    navigator.navigateOrReuse(SeasonRoute(seasonId = seasonId.toString()))
+                    navigator.openSeasonAtEpisode(seasonId.toString(), key.episodeId)
                 },
         )
     }

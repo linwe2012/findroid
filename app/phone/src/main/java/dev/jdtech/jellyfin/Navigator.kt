@@ -35,6 +35,27 @@ class Navigator(private val state: NavigationState) {
         }
     }
 
+    /** Reuse this season in the active tab, but still deliver a fresh jump to the exact row. */
+    fun openSeasonAtEpisode(seasonId: String, episodeId: String) {
+        val stack = state.currentBackStack()
+        val index = stack.indexOfLast { it is SeasonRoute && it.seasonId == seasonId }
+        val destination = SeasonRoute(seasonId, targetEpisodeId = episodeId)
+        if (index < 0) {
+            stack.add(destination)
+        } else {
+            stack.truncateTo(index + 1)
+            stack[index] = destination
+        }
+    }
+
+    fun consumeSeasonJump(request: SeasonRoute) {
+        val stack = state.currentBackStack()
+        // An identical season and episode in another tab is still a different request.
+        if (request.targetEpisodeId != null && stack.lastOrNull() === request) {
+            stack[stack.lastIndex] = request.copy(targetEpisodeId = null)
+        }
+    }
+
     /** Resets all back stacks to their roots and switches to the start route. */
     fun navigateHome() {
         state.backStacks.values.forEach { stack -> stack.truncateTo(1) }

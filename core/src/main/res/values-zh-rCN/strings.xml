@@ -110,6 +110,9 @@
     <string name="download_failed">下载失败</string>
     <string name="episodes">选集</string>
     <string name="browse_episodes">浏览剧集</string>
+    <string name="go_to_season">前往本季</string>
+    <string name="episode_not_in_season">本季列表中没有这一集。</string>
+    <string name="jump_to_recently_watched">跳到最近观看的一集</string>
     <string name="episode_switch_failed">此集暂时无法播放</string>
     <string name="now_playing">正在播放</string>
 </resources>
